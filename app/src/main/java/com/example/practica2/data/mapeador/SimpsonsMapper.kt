@@ -1,0 +1,20 @@
+package com.example.practica2.data.mapeador
+
+import com.example.practica2.data.SimpsonsCharacterDto
+import com.example.practica2.data.SimpsonsResponseDto
+import com.example.practica2.model.Personaje
+import com.example.practica2.model.SimpsonsResponse
+
+fun SimpsonsResponseDto.toDomain(): SimpsonsResponse = SimpsonsResponse(
+    count = count ?: 0,
+    next = next,
+    prev = prev,
+    pages = pages ?: 1,
+    results = results?.map { it.toDomain() } ?: emptyList()
+)
+
+fun SimpsonsCharacterDto.toDomain(): Personaje = Personaje(
+    id = id ?: 0,
+    name = name ?: "Desconocido",
+    gender = gender ?: "Desconocido"
+)
