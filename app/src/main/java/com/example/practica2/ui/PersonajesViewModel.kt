@@ -1,6 +1,14 @@
 package com.example.practica2.ui
 
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import com.example.practica2.data.FavoritosRickAndMortyRepository
+import com.example.practica2.data.local.RickAndMortyDatabase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import androidx.lifecycle.viewModelScope
 import com.example.practica2.data.RickAndMortyRepository
 import com.example.practica2.data.SimpsonsRepository
@@ -20,21 +28,43 @@ sealed interface PersonajesUiState {
     data class Success(
         val personajes: List<Personaje>,
         val paginaActual: Int,
-        val totalPaginas: Int
+        val totalPaginas: Int,
+        val favoritosIds: Set<Int> = emptySet()
     ) : PersonajesUiState
     data class Error(val mensaje: String) : PersonajesUiState
 }
 
-class PersonajesViewModel(
+class PersonajesViewModel @JvmOverloads constructor(
+    application: Application,
     private val rickAndMortyRepo: RickAndMortyRepository = RickAndMortyRepository.instance,
     private val simpsonsRepo: SimpsonsRepository = SimpsonsRepository.instance
-) : ViewModel() {
+) : AndroidViewModel(application) {
+
+    private val favoritosRepositorio = FavoritosRickAndMortyRepository(
+        RickAndMortyDatabase.obtener(application).favoritoDao()
+    )
+    private var cargaJob: Job? = null
 
     private val _fuenteSeleccionada = MutableStateFlow(FuenteApi.RICK_AND_MORTY)
     val fuenteSeleccionada: StateFlow<FuenteApi> = _fuenteSeleccionada.asStateFlow()
 
     private val _uiState = MutableStateFlow<PersonajesUiState>(PersonajesUiState.Loading)
-    val uiState: StateFlow<PersonajesUiState> = _uiState.asStateFlow()
+    val uiState: StateFlow<PersonajesUiState> = combine(
+        _uiState,
+        favoritosRepositorio.observarIds(),
+        _fuenteSeleccionada
+    ) { estado, ids, fuente ->
+        when (estado) {
+            is PersonajesUiState.Success -> estado.copy(
+                favoritosIds = if (fuente == FuenteApi.RICK_AND_MORTY) ids else emptySet()
+            )
+            else -> estado
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = PersonajesUiState.Loading
+    )
 
     private var paginaActual = 1
     private var totalPaginas = 1
@@ -51,8 +81,9 @@ class PersonajesViewModel(
     }
 
     fun cargarPersonajes(pagina: Int = paginaActual) {
-        viewModelScope.launch {
-            _uiState.value = PersonajesUiState.Loading
+        cargaJob?.cancel()
+        _uiState.value = PersonajesUiState.Loading
+        cargaJob = viewModelScope.launch {
             try {
                 when (_fuenteSeleccionada.value) {
                     FuenteApi.RICK_AND_MORTY -> {
@@ -76,11 +107,23 @@ class PersonajesViewModel(
                         )
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uiState.value = PersonajesUiState.Error(
                     e.localizedMessage ?: "Error desconocido al cargar los personajes"
                 )
             }
+        }
+    }
+
+    fun alternarFavorito(personaje: Personaje) {
+        if (_fuenteSeleccionada.value != FuenteApi.RICK_AND_MORTY) return
+        val estado = uiState.value as? PersonajesUiState.Success ?: return
+        val esFavorito = personaje.id in estado.favoritosIds
+        viewModelScope.launch {
+            if (esFavorito) favoritosRepositorio.quitar(personaje.id)
+            else favoritosRepositorio.agregar(personaje)
         }
     }
 

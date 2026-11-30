@@ -4,7 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.example.practica2.ui.PersonajesScreen
+import com.example.practica2.ui.AppNavigation
 import com.example.practica2.ui.theme.Practica2Theme
 
 class MainActivity : ComponentActivity() {
@@ -13,7 +13,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             Practica2Theme {
-                PersonajesScreen()
+                AppNavigation()
             }
         }
     }
