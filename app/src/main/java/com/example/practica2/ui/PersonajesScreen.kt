@@ -155,7 +155,7 @@ fun PersonajesScreenContent(
                                 PersonajeCard(
                                     personaje = personaje,
                                     esFavorito = personaje.id in state.favoritosIds,
-                                    mostrarFavorito = fuenteSeleccionada == FuenteApi.RICK_AND_MORTY,
+                                    mostrarFavorito = true,
                                     onAlternarFavorito = { onAlternarFavorito(personaje) }
                                 )
                             }

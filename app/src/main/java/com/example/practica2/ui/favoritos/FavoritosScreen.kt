@@ -2,6 +2,7 @@ package com.example.practica2.ui.favoritos
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -16,6 +17,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -27,6 +30,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.practica2.model.Personaje
+import com.example.practica2.ui.FuenteApi
 import com.example.practica2.ui.PersonajeCard
 import com.example.practica2.ui.theme.Practica2Theme
 
@@ -37,9 +41,12 @@ fun FavoritosScreen(
     viewModel: FavoritosViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val fuenteSeleccionada by viewModel.fuenteSeleccionada.collectAsState()
 
     FavoritosScreenContent(
         uiState = uiState,
+        fuenteSeleccionada = fuenteSeleccionada,
+        onSeleccionarFuente = viewModel::seleccionarFuente,
         onBack = onBack,
         onPersonajeClick = onPersonajeClick,
         onQuitarFavorito = viewModel::quitar
@@ -50,10 +57,14 @@ fun FavoritosScreen(
 @Composable
 fun FavoritosScreenContent(
     uiState: FavoritosUiState,
+    fuenteSeleccionada: FuenteApi = FuenteApi.RICK_AND_MORTY,
+    onSeleccionarFuente: (FuenteApi) -> Unit = {},
     onBack: () -> Unit = {},
     onPersonajeClick: (Personaje) -> Unit = {},
     onQuitarFavorito: (Personaje) -> Unit = {}
 ) {
+    val fuentes = FuenteApi.entries
+
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -74,48 +85,60 @@ fun FavoritosScreenContent(
             )
         }
     ) { innerPadding ->
-        when {
-            uiState.cargando -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator()
-                }
-            }
-
-            uiState.favoritos.isEmpty() -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Aún no tienes favoritos",
-                        style = MaterialTheme.typography.bodyLarge
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            TabRow(
+                selectedTabIndex = fuentes.indexOf(fuenteSeleccionada)
+            ) {
+                fuentes.forEach { fuente ->
+                    Tab(
+                        selected = fuente == fuenteSeleccionada,
+                        onClick = { onSeleccionarFuente(fuente) },
+                        text = { Text(fuente.titulo) }
                     )
                 }
             }
 
-            else -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(uiState.favoritos, key = { it.id }) { personaje ->
-                        PersonajeCard(
-                            personaje = personaje,
-                            esFavorito = true,
-                            mostrarFavorito = true,
-                            onAlternarFavorito = { onQuitarFavorito(personaje) },
-                            onClick = { onPersonajeClick(personaje) }
+            when {
+                uiState.cargando -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+
+                uiState.favoritos.isEmpty() -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Aún no tienes favoritos",
+                            style = MaterialTheme.typography.bodyLarge
                         )
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(uiState.favoritos, key = { it.id }) { personaje ->
+                            PersonajeCard(
+                                personaje = personaje,
+                                esFavorito = true,
+                                mostrarFavorito = true,
+                                onAlternarFavorito = { onQuitarFavorito(personaje) },
+                                onClick = { onPersonajeClick(personaje) }
+                            )
+                        }
                     }
                 }
             }
@@ -128,6 +151,7 @@ fun FavoritosScreenContent(
 private fun FavoritosScreenConDatosPreview() {
     Practica2Theme {
         FavoritosScreenContent(
+            fuenteSeleccionada = FuenteApi.RICK_AND_MORTY,
             uiState = FavoritosUiState(
                 favoritos = listOf(
                     Personaje(1, "Rick Sanchez", "Male"),
@@ -144,6 +168,7 @@ private fun FavoritosScreenConDatosPreview() {
 private fun FavoritosScreenVacioPreview() {
     Practica2Theme {
         FavoritosScreenContent(
+            fuenteSeleccionada = FuenteApi.SIMPSONS,
             uiState = FavoritosUiState(
                 favoritos = emptyList(),
                 cargando = false
@@ -157,6 +182,7 @@ private fun FavoritosScreenVacioPreview() {
 private fun FavoritosScreenCargandoPreview() {
     Practica2Theme {
         FavoritosScreenContent(
+            fuenteSeleccionada = FuenteApi.RICK_AND_MORTY,
             uiState = FavoritosUiState(
                 favoritos = emptyList(),
                 cargando = true

@@ -2,20 +2,21 @@ package com.example.practica2.ui
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
-import com.example.practica2.data.FavoritosRickAndMortyRepository
-import com.example.practica2.data.local.RickAndMortyDatabase
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
 import androidx.lifecycle.viewModelScope
+import com.example.practica2.data.FavoritosRickAndMortyRepository
+import com.example.practica2.data.FavoritosSimpsonsRepository
 import com.example.practica2.data.RickAndMortyRepository
 import com.example.practica2.data.SimpsonsRepository
+import com.example.practica2.data.local.RickAndMortyDatabase
 import com.example.practica2.model.Personaje
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class FuenteApi(val titulo: String) {
@@ -40,9 +41,10 @@ class PersonajesViewModel @JvmOverloads constructor(
     private val simpsonsRepo: SimpsonsRepository = SimpsonsRepository.instance
 ) : AndroidViewModel(application) {
 
-    private val favoritosRepositorio = FavoritosRickAndMortyRepository(
-        RickAndMortyDatabase.obtener(application).favoritoDao()
-    )
+    private val database = RickAndMortyDatabase.obtener(application)
+    private val favoritosRickAndMortyRepo = FavoritosRickAndMortyRepository(database.favoritoDao())
+    private val favoritosSimpsonsRepo = FavoritosSimpsonsRepository(database.favoritoSimpsonsDao())
+
     private var cargaJob: Job? = null
 
     private val _fuenteSeleccionada = MutableStateFlow(FuenteApi.RICK_AND_MORTY)
@@ -51,12 +53,16 @@ class PersonajesViewModel @JvmOverloads constructor(
     private val _uiState = MutableStateFlow<PersonajesUiState>(PersonajesUiState.Loading)
     val uiState: StateFlow<PersonajesUiState> = combine(
         _uiState,
-        favoritosRepositorio.observarIds(),
+        favoritosRickAndMortyRepo.observarIds(),
+        favoritosSimpsonsRepo.observarIds(),
         _fuenteSeleccionada
-    ) { estado, ids, fuente ->
+    ) { estado, idsRickAndMorty, idsSimpsons, fuente ->
         when (estado) {
             is PersonajesUiState.Success -> estado.copy(
-                favoritosIds = if (fuente == FuenteApi.RICK_AND_MORTY) ids else emptySet()
+                favoritosIds = when (fuente) {
+                    FuenteApi.RICK_AND_MORTY -> idsRickAndMorty
+                    FuenteApi.SIMPSONS -> idsSimpsons
+                }
             )
             else -> estado
         }
@@ -118,12 +124,20 @@ class PersonajesViewModel @JvmOverloads constructor(
     }
 
     fun alternarFavorito(personaje: Personaje) {
-        if (_fuenteSeleccionada.value != FuenteApi.RICK_AND_MORTY) return
         val estado = uiState.value as? PersonajesUiState.Success ?: return
         val esFavorito = personaje.id in estado.favoritosIds
+        val fuente = _fuenteSeleccionada.value
         viewModelScope.launch {
-            if (esFavorito) favoritosRepositorio.quitar(personaje.id)
-            else favoritosRepositorio.agregar(personaje)
+            when (fuente) {
+                FuenteApi.RICK_AND_MORTY -> {
+                    if (esFavorito) favoritosRickAndMortyRepo.quitar(personaje.id)
+                    else favoritosRickAndMortyRepo.agregar(personaje)
+                }
+                FuenteApi.SIMPSONS -> {
+                    if (esFavorito) favoritosSimpsonsRepo.quitar(personaje.id)
+                    else favoritosSimpsonsRepo.agregar(personaje)
+                }
+            }
         }
     }
 

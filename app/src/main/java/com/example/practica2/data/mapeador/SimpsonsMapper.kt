@@ -2,6 +2,7 @@ package com.example.practica2.data.mapeador
 
 import com.example.practica2.data.SimpsonsCharacterDto
 import com.example.practica2.data.SimpsonsResponseDto
+import com.example.practica2.data.local.FavoritoSimpsonsEntity
 import com.example.practica2.model.Personaje
 import com.example.practica2.model.SimpsonsResponse
 
@@ -18,3 +19,9 @@ fun SimpsonsCharacterDto.toDomain(): Personaje = Personaje(
     name = name ?: "Desconocido",
     gender = gender ?: "Desconocido"
 )
+
+fun FavoritoSimpsonsEntity.aResumen(): Personaje =
+    Personaje(id = id, name = name, gender = gender)
+
+fun Personaje.aEntidadSimpsons(): FavoritoSimpsonsEntity =
+    FavoritoSimpsonsEntity(id = id, name = name, gender = gender)
