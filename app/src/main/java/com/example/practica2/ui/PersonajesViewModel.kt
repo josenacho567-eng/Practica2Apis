@@ -10,13 +10,16 @@ import com.example.practica2.data.SimpsonsRepository
 import com.example.practica2.data.local.RickAndMortyDatabase
 import com.example.practica2.model.Personaje
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class FuenteApi(val titulo: String) {
@@ -35,13 +38,20 @@ sealed interface PersonajesUiState {
     data class Error(val mensaje: String) : PersonajesUiState
 }
 
-class PersonajesViewModel @JvmOverloads constructor(
-    application: Application,
-    private val rickAndMortyRepo: RickAndMortyRepository = RickAndMortyRepository.instance,
-    private val simpsonsRepo: SimpsonsRepository = SimpsonsRepository.instance
-) : AndroidViewModel(application) {
+// Lo único que el ViewModel maneja por su cuenta: el estado de la conexión con la API y la paginación.
+private data class EstadoRed(
+    val cargando: Boolean = true,
+    val error: String? = null,
+    val paginaActual: Int = 1,
+    val totalPaginas: Int = 1
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PersonajesViewModel(application: Application) : AndroidViewModel(application) {
 
     private val database = RickAndMortyDatabase.obtener(application)
+    private val rickAndMortyRepo = RickAndMortyRepository(database.rickAndMortyCacheDao())
+    private val simpsonsRepo = SimpsonsRepository(database.simpsonsCacheDao())
     private val favoritosRickAndMortyRepo = FavoritosRickAndMortyRepository(database.favoritoDao())
     private val favoritosSimpsonsRepo = FavoritosSimpsonsRepository(database.favoritoSimpsonsDao())
 
@@ -50,30 +60,51 @@ class PersonajesViewModel @JvmOverloads constructor(
     private val _fuenteSeleccionada = MutableStateFlow(FuenteApi.RICK_AND_MORTY)
     val fuenteSeleccionada: StateFlow<FuenteApi> = _fuenteSeleccionada.asStateFlow()
 
-    private val _uiState = MutableStateFlow<PersonajesUiState>(PersonajesUiState.Loading)
-    val uiState: StateFlow<PersonajesUiState> = combine(
-        _uiState,
+    private val _estadoRed = MutableStateFlow(EstadoRed())
+
+    // Flujo de la lista guardada en Room según la API y página seleccionadas (Fuente única de verdad)
+    private val personajesEnCache = combine(_fuenteSeleccionada, _estadoRed) { fuente, red ->
+        fuente to red.paginaActual
+    }.flatMapLatest { (fuente, pagina) ->
+        when (fuente) {
+            FuenteApi.RICK_AND_MORTY -> rickAndMortyRepo.observarPersonajesPorPagina(pagina)
+            FuenteApi.SIMPSONS -> simpsonsRepo.observarPersonajesPorPagina(pagina)
+        }
+    }
+
+    // Flujo de los IDs favoritos según la API seleccionada
+    private val favoritosIds = combine(
+        _fuenteSeleccionada,
         favoritosRickAndMortyRepo.observarIds(),
-        favoritosSimpsonsRepo.observarIds(),
-        _fuenteSeleccionada
-    ) { estado, idsRickAndMorty, idsSimpsons, fuente ->
-        when (estado) {
-            is PersonajesUiState.Success -> estado.copy(
-                favoritosIds = when (fuente) {
-                    FuenteApi.RICK_AND_MORTY -> idsRickAndMorty
-                    FuenteApi.SIMPSONS -> idsSimpsons
-                }
+        favoritosSimpsonsRepo.observarIds()
+    ) { fuente, idsRickAndMorty, idsSimpsons ->
+        when (fuente) {
+            FuenteApi.RICK_AND_MORTY -> idsRickAndMorty
+            FuenteApi.SIMPSONS -> idsSimpsons
+        }
+    }
+
+    // Combina los 3 flujos: 1. la lista guardada en Room, 2. estado de la red, 3. favoritos
+    val uiState: StateFlow<PersonajesUiState> = combine(
+        personajesEnCache,
+        _estadoRed,
+        favoritosIds
+    ) { personajes, red, idsFavoritos ->
+        when {
+            red.cargando && personajes.isEmpty() -> PersonajesUiState.Loading
+            red.error != null && personajes.isEmpty() -> PersonajesUiState.Error(red.error)
+            else -> PersonajesUiState.Success(
+                personajes = personajes,
+                paginaActual = red.paginaActual,
+                totalPaginas = red.totalPaginas,
+                favoritosIds = idsFavoritos
             )
-            else -> estado
         }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = PersonajesUiState.Loading
     )
-
-    private var paginaActual = 1
-    private var totalPaginas = 1
 
     init {
         cargarPersonajes(1)
@@ -86,39 +117,73 @@ class PersonajesViewModel @JvmOverloads constructor(
         }
     }
 
-    fun cargarPersonajes(pagina: Int = paginaActual) {
+    fun cargarPersonajes(pagina: Int = _estadoRed.value.paginaActual) {
         cargaJob?.cancel()
-        _uiState.value = PersonajesUiState.Loading
+        _estadoRed.update { it.copy(cargando = true, error = null, paginaActual = pagina) }
         cargaJob = viewModelScope.launch {
             try {
                 when (_fuenteSeleccionada.value) {
                     FuenteApi.RICK_AND_MORTY -> {
-                        val respuesta = rickAndMortyRepo.obtenerPersonajes(pagina)
-                        paginaActual = pagina
-                        totalPaginas = respuesta.info.pages
-                        _uiState.value = PersonajesUiState.Success(
-                            personajes = respuesta.results,
-                            paginaActual = paginaActual,
-                            totalPaginas = totalPaginas
-                        )
+                        if (rickAndMortyRepo.hayPersonajesEnPagina(pagina)) {
+                            // Ya hay datos en Room: se muestran al instante y NO se llama a la API
+                            val totalGuardado = rickAndMortyRepo.obtenerTotalPaginasGuardado()
+                            _estadoRed.update {
+                                it.copy(
+                                    cargando = false,
+                                    error = null,
+                                    paginaActual = pagina,
+                                    totalPaginas = totalGuardado
+                                )
+                            }
+                        } else {
+                            // Caché vacía para esta página: descargar de la API y guardar en Room
+                            val totalPaginas = rickAndMortyRepo.cargarPagina(pagina)
+                            _estadoRed.update {
+                                it.copy(
+                                    cargando = false,
+                                    error = null,
+                                    paginaActual = pagina,
+                                    totalPaginas = totalPaginas
+                                )
+                            }
+                        }
                     }
+
                     FuenteApi.SIMPSONS -> {
-                        val respuesta = simpsonsRepo.obtenerPersonajes(pagina)
-                        paginaActual = pagina
-                        totalPaginas = respuesta.pages
-                        _uiState.value = PersonajesUiState.Success(
-                            personajes = respuesta.results,
-                            paginaActual = paginaActual,
-                            totalPaginas = totalPaginas
-                        )
+                        if (simpsonsRepo.hayPersonajesEnPagina(pagina)) {
+                            // Ya hay datos en Room: se muestran al instante y NO se llama a la API
+                            val totalGuardado = simpsonsRepo.obtenerTotalPaginasGuardado()
+                            _estadoRed.update {
+                                it.copy(
+                                    cargando = false,
+                                    error = null,
+                                    paginaActual = pagina,
+                                    totalPaginas = totalGuardado
+                                )
+                            }
+                        } else {
+                            // Caché vacía para esta página: descargar de la API y guardar en Room
+                            val totalPaginas = simpsonsRepo.cargarPagina(pagina)
+                            _estadoRed.update {
+                                it.copy(
+                                    cargando = false,
+                                    error = null,
+                                    paginaActual = pagina,
+                                    totalPaginas = totalPaginas
+                                )
+                            }
+                        }
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _uiState.value = PersonajesUiState.Error(
-                    e.localizedMessage ?: "Error desconocido al cargar los personajes"
-                )
+                _estadoRed.update {
+                    it.copy(
+                        cargando = false,
+                        error = e.localizedMessage ?: "Error desconocido al cargar los personajes"
+                    )
+                }
             }
         }
     }
@@ -142,14 +207,16 @@ class PersonajesViewModel @JvmOverloads constructor(
     }
 
     fun paginaSiguiente() {
-        if (paginaActual < totalPaginas) {
-            cargarPersonajes(paginaActual + 1)
+        val red = _estadoRed.value
+        if (red.paginaActual < red.totalPaginas) {
+            cargarPersonajes(red.paginaActual + 1)
         }
     }
 
     fun paginaAnterior() {
-        if (paginaActual > 1) {
-            cargarPersonajes(paginaActual - 1)
+        val red = _estadoRed.value
+        if (red.paginaActual > 1) {
+            cargarPersonajes(red.paginaActual - 1)
         }
     }
 }
